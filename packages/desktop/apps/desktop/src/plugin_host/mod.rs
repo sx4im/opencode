@@ -63,7 +63,7 @@ pub use runtime::boot::{boot_builtin, doze_owed, ensure_plugin_running, first_fr
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use runtime::sidecar::{
     on_plugins_updated as on_sidecar_plugins_updated,
-    retry_if_failed as retry_sidecar_plugins_if_failed,
+    retry_if_waiting as retry_sidecar_plugins_if_waiting,
 };
 pub use runtime::lifecycle::{drive, fire_named, poll, reload_plugin, toggle};
 pub use servers::{

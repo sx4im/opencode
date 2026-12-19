@@ -2,7 +2,7 @@
 //!
 //! Pure transitions only: callers perform HTTP fetches, disk reads, plugin adoption/teardown,
 //! retry timers, and logging according to the returned [`SidecarGuiEffect`] values. Every phase
-//! (`Unstarted`, `Unavailable`, `Fetching`, `Synced`, `RetryWait`, `Failed`, `ResyncQueued`) lives
+//! (`Unstarted`, `Unavailable`, `Fetching`, `Synced`, `RetryWait`, `ResyncQueued`) lives
 //! inside [`SidecarGuiState`] so callers keep zero side-channel booleans or retry timers.
 
 #![forbid(unsafe_code)]
@@ -12,14 +12,14 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-/// Maximum automatic retries after transient local-sidecar fetch failures before settling in
-/// [`SidecarGuiState::Failed`] until `sidecar_gen` changes or an explicit resync arrives.
-pub const MAX_RETRIES: u8 = 4;
-
-/// Backoff delay (milliseconds) for consecutive retry `retries` (1-based: 1s, 2s, 4s, 8s).
+/// Backoff delay (milliseconds) for consecutive retry `retries` (1-based: 1s, 2s, 4s, 8s, 16s,
+/// 32s, then 60s). Retries do not give up: on a cold boot the background service can take far
+/// longer than a few seconds to bind its port, and settling after a bounded schedule left GUI
+/// plugins unloaded for the whole process uptime. The cap keeps a permanently down service at
+/// one attempt a minute.
 pub fn retry_delay_ms(retries: u8) -> u64 {
-    let shift = retries.saturating_sub(1).min(3);
-    1_000u64 << shift
+    let shift = retries.saturating_sub(1).min(6);
+    (1_000u64 << shift).min(60_000)
 }
 
 /// Locally read snapshot fingerprint of a `./gui-experimental` directory, included in
@@ -135,12 +135,6 @@ pub enum SidecarGuiState {
         entries: BTreeMap<String, SidecarGuiEntry>,
         reloads: BTreeMap<String, PackageReloadRequest>,
     },
-    /// Transient retries exhausted for `sidecar_gen`; settled until `sidecar_gen` moves or an
-    /// explicit resync (`plugin.updated` / package file change) arrives.
-    Failed {
-        sidecar_gen: u64,
-        entries: BTreeMap<String, SidecarGuiEntry>,
-    },
     /// An explicit resync (`plugin.updated`, package file change, or manual Reload) was requested
     /// outside a poll and must start on the next eligible window poll.
     ResyncQueued {
@@ -157,7 +151,6 @@ impl SidecarGuiState {
             Self::Fetching { entries, .. }
             | Self::Synced { entries, .. }
             | Self::RetryWait { entries, .. }
-            | Self::Failed { entries, .. }
             | Self::ResyncQueued { entries, .. } => Some(entries),
         }
     }
@@ -167,9 +160,7 @@ impl SidecarGuiState {
         match *self {
             Self::Unstarted | Self::ResyncQueued { .. } => true,
             Self::Unavailable { observed_stamp, .. } => observed_stamp != current_stamp,
-            Self::Synced { sidecar_gen, .. } | Self::Failed { sidecar_gen, .. } => {
-                sidecar_gen != current_stamp
-            }
+            Self::Synced { sidecar_gen, .. } => sidecar_gen != current_stamp,
             Self::Fetching { sidecar_gen, .. } => sidecar_gen != current_stamp,
             Self::RetryWait {
                 sidecar_gen,
@@ -209,7 +200,7 @@ pub enum SidecarGuiEvent {
     /// caller already preserved prior entries belonging to those failed directories, so the
     /// machine applies any diff (dropping removed/out-of-scope entries and firing forced reloads
     /// for every owner not listed in `deferred_reloads`), keeps only `deferred_reloads` for retry,
-    /// and schedules a bounded retry instead of transitioning to [`SidecarGuiState::Synced`].
+    /// and schedules a retry instead of transitioning to [`SidecarGuiState::Synced`].
     Fetched {
         attempt: u64,
         sidecar_gen: u64,
@@ -302,9 +293,7 @@ fn take_entries_and_reloads(
             active_reloads.extend(queued_reloads);
             (entries, active_reloads)
         }
-        SidecarGuiState::Synced { entries, .. } | SidecarGuiState::Failed { entries, .. } => {
-            (entries, BTreeMap::new())
-        }
+        SidecarGuiState::Synced { entries, .. } => (entries, BTreeMap::new()),
         SidecarGuiState::RetryWait { entries, reloads, .. }
         | SidecarGuiState::ResyncQueued { entries, reloads } => (entries, reloads),
     }
@@ -350,32 +339,24 @@ fn restart_superseded(
     )]
 }
 
-fn retry_or_fail(
+fn schedule_retry(
     state: &mut SidecarGuiState,
     sidecar_gen: u64,
     retries: u8,
     now_ms: u64,
     entries: BTreeMap<String, SidecarGuiEntry>,
     reloads: BTreeMap<String, PackageReloadRequest>,
-) -> Option<SidecarGuiEffect> {
+) -> SidecarGuiEffect {
     let next_retries = retries.saturating_add(1);
-    if next_retries <= MAX_RETRIES {
-        let delay_ms = retry_delay_ms(next_retries);
-        *state = SidecarGuiState::RetryWait {
-            sidecar_gen,
-            retries: next_retries,
-            retry_at_ms: now_ms.saturating_add(delay_ms),
-            entries,
-            reloads,
-        };
-        Some(SidecarGuiEffect::ScheduleRetry { delay_ms })
-    } else {
-        *state = SidecarGuiState::Failed {
-            sidecar_gen,
-            entries,
-        };
-        None
-    }
+    let delay_ms = retry_delay_ms(next_retries);
+    *state = SidecarGuiState::RetryWait {
+        sidecar_gen,
+        retries: next_retries,
+        retry_at_ms: now_ms.saturating_add(delay_ms),
+        entries,
+        reloads,
+    };
+    SidecarGuiEffect::ScheduleRetry { delay_ms }
 }
 
 /// Pure transition function for [`SidecarGuiState`].
@@ -428,17 +409,6 @@ pub fn step(
         ) => {
             if stamp == sidecar_gen {
                 *state = SidecarGuiState::Synced { sidecar_gen, entries };
-                Vec::new()
-            } else {
-                vec![start_fetch(state, next_attempt, stamp, 0, entries, BTreeMap::new())]
-            }
-        }
-        (
-            SidecarGuiState::Failed { sidecar_gen, entries },
-            SidecarGuiEvent::ObservedEligible { stamp, .. },
-        ) => {
-            if stamp == sidecar_gen {
-                *state = SidecarGuiState::Failed { sidecar_gen, entries };
                 Vec::new()
             } else {
                 vec![start_fetch(state, next_attempt, stamp, 0, entries, BTreeMap::new())]
@@ -655,7 +625,7 @@ pub fn step(
                         active_reloads,
                     ));
                 } else {
-                    effects.extend(retry_or_fail(
+                    effects.push(schedule_retry(
                         state,
                         sidecar_gen,
                         retries,
@@ -752,7 +722,7 @@ pub fn step(
                 active_reloads.extend(queued_reloads);
                 effects.push(start_fetch(state, next_attempt, resync_gen, 0, entries, active_reloads));
             } else {
-                effects.extend(retry_or_fail(
+                effects.push(schedule_retry(
                     state,
                     sidecar_gen,
                     retries,

@@ -221,13 +221,13 @@ mod imp {
         }
     }
 
-    pub(super) fn retry_if_failed(host: &mut dyn PluginSourcesHost, server: &ServerKey) {
+    pub(super) fn retry_if_waiting(host: &mut dyn PluginSourcesHost, server: &ServerKey) {
         let env = sources_host::env();
         if (env.flag)("--no-plugins") || !(env.is_local_sidecar)(server) {
             return;
         }
-        let failed = COORD.with_borrow(|c| matches!(c.machine.state(), SidecarGuiState::Failed { .. }));
-        if failed {
+        let waiting = COORD.with_borrow(|c| matches!(c.machine.state(), SidecarGuiState::RetryWait { .. }));
+        if waiting {
             request_resync(host, env);
         }
     }
@@ -750,13 +750,13 @@ pub(crate) fn on_plugins_updated(app: &mut crate::App, server: &opencode_kit::se
     imp::on_plugins_updated(app, server);
 }
 
-/// Retries local-sidecar GUI plugin discovery when switching back to the local sidecar only
-/// if discovery previously exhausted retries (`SidecarGuiState::Failed`), avoiding routine
-/// HTTP resyncs on healthy tab switches while keeping failed-discovery recovery intact.
+/// Retries local-sidecar GUI plugin discovery at once when switching back to the local sidecar
+/// while a retry is waiting out its backoff, avoiding routine HTTP resyncs on healthy tab
+/// switches.
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
-pub(crate) fn retry_if_failed(app: &mut crate::App, server: &opencode_kit::servers::ServerKey) {
-    imp::retry_if_failed(app, server);
+pub(crate) fn retry_if_waiting(app: &mut crate::App, server: &opencode_kit::servers::ServerKey) {
+    imp::retry_if_waiting(app, server);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

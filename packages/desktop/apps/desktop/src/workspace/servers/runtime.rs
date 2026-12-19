@@ -500,7 +500,7 @@ pub(super) fn enter_host(host: &mut dyn ServerRuntimeHost) {
     set_current(&host.checkout().slot.active);
     host.peer_enter();
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(want) = switched && is_local_sidecar(&want) { host.retry_sidecar_plugins_if_failed(&want); }
+    if let Some(want) = switched && is_local_sidecar(&want) { host.retry_sidecar_plugins_if_waiting(&want); }
 }
 
 /// `App::turn_scope`: the turn ends; the copy goes back.
@@ -518,7 +518,7 @@ pub(super) fn switch_host(host: &mut dyn ServerRuntimeHost, key: &ServerKey) {
     host.prepare_server_switch(); snap::snap(host); host.peer_leave();
     swap_to(host, key, true); set_current(key); host.peer_enter(); host.finish_server_switch();
     #[cfg(not(target_arch = "wasm32"))]
-    if is_local_sidecar(key) { host.retry_sidecar_plugins_if_failed(key); }
+    if is_local_sidecar(key) { host.retry_sidecar_plugins_if_waiting(key); }
 }
 
 /// Temporarily checks out `key` for `with_server`, returning the prior active key to restore.
