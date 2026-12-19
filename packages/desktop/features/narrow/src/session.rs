@@ -311,7 +311,7 @@ pub fn more<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
                 rune::memo::layout_size(&body_key).filter(|[_, h]| h.is_finite() && *h > 0.0)
             })
             .map_or(600.0, |[_, h]| h);
-        let body = col().key(body_key).w_full().min_h(0.0);
+        let body = col().key(body_key).w_full().shrink().min_h(0.0);
         // The drawer's hidden heading names the nested view (`MobileDrawerLabel`).
         let body = match s.narrow_state().more.nested() {
             Some(n) => body.role("group").label(n.title.clone()),
@@ -322,7 +322,12 @@ pub fn more<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
             .w_full()
             .min_h(0.0)
             .child(panel(s, p, id, view, &all, height));
-        return body.children(back).child(content);
+        // The sheet only caps height (`max_h`); without a shrinkable scroller the panel keeps
+        // its intrinsic height and rows past the sheet's bottom edge are unreachable on short
+        // viewports, as in the Sessions sheet and model picker before #72989.
+        return body.children(back).child(
+            opencode_ui::scroller::scroller("narrow-more-scroll").hidden(col().w_full().shrink().min_h(0.0), content),
+        );
     }
     let shown = crate::narrow_view(s).to_owned();
     let mut card = col()
@@ -362,5 +367,12 @@ pub fn more<H: NarrowHost + 'static>(s: &H, p: &Pal) -> El {
         }
         card = card.child(r);
     }
-    card
+    // Same bound as the drawn view above: the root list scrolls inside the capped sheet
+    // instead of running past its bottom edge when there are more rows than fit.
+    col()
+        .key("narrow-more-drawer")
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .child(opencode_ui::scroller::scroller("narrow-more-scroll").hidden(col().w_full().shrink().min_h(0.0), card))
 }
