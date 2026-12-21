@@ -657,7 +657,7 @@ pub fn ensure_terminal_workspace_hydrated(host: &mut dyn TerminalSurfaceHost, ws
                 session: TabSession::attached(session), backend: TabBackend::Stream(handle),
                 scroll_px_accum: Cell::new(0.0), drag: Cell::new(mount::TextDrag::Idle), edge_scroll: Cell::new(None),
                 mount: mount::Mount::Live { connection: 0 }, fit: Cell::new(mount::Fit::Unmeasured),
-                preedit: None, cwd: directory.clone(), find: None, focused: Cell::new(false),
+                preedit: None, pressed_keys: std::cell::RefCell::new(Vec::new()), cwd: directory.clone(), find: None, focused: Cell::new(false),
                 hover: Cell::new(HoverLink::None), quote_source: Cell::new(None), retained: crate::retained::TabRetained::default(),
             })
         })

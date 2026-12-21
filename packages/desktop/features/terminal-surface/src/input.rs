@@ -1,5 +1,7 @@
 //! Keyboard and IME translation from Rune events into `terminal::KeyInput`, copy/paste, and scroll.
 
+use std::cell::RefCell;
+
 use opencode_ui::keymap::{Bind, overrides, takes_from_pane};
 use rune::{Ime, Key, KeyEvent, KeyPlatform, Mods, Tx};
 use terminal::{GhosttyKey, GhosttyKey as G, KeyAction, KeyInput, ScrollOp, SelectionOp, StreamHandle};
@@ -66,6 +68,7 @@ pub(crate) fn logo_held_on(mods: Mods, platform: KeyPlatform) -> bool {
 
 pub fn dispatch_key(
     session: &TabSession,
+    pressed: &RefCell<Vec<GhosttyKey>>,
     fixture: Option<(&StreamHandle, &str)>,
     ev: &KeyEvent,
     ctx: DispatchCtx,
@@ -73,6 +76,7 @@ pub fn dispatch_key(
 ) -> KeyOutcome {
     let DispatchCtx { viewport_rows, option_meta, plugin_takes_chord, mode, ctrl_latched } = ctx;
     let platform = tx.key_platform();
+    let key_action = if tx.key_repeat() { KeyAction::Repeat } else { KeyAction::Press };
     let mac = platform == KeyPlatform::Mac;
     // macOS Option as Meta (a setting): the chord is the key it's on, unmodified, with Alt, which
     // the key encoder sends as Esc and the key. A key that types no single character keeps Option.
@@ -84,8 +88,8 @@ pub fn dispatch_key(
     // while non-control text passes through unmodified and still consumes `OneShot`.
     if ctrl_latched && let Some(action) = classify_ctrl_latch(ev) {
         let out = match action {
-            CtrlLatchKey::Send(latched) => send_to_terminal(session, fixture, &latched, platform),
-            CtrlLatchKey::PassThroughConsume => send_to_terminal(session, fixture, ev, platform),
+            CtrlLatchKey::Send(latched) => send_to_terminal(session, pressed, fixture, &latched, platform, key_action),
+            CtrlLatchKey::PassThroughConsume => send_to_terminal(session, pressed, fixture, ev, platform, key_action),
         };
         if out == KeyOutcome::ConsumedResetBlink {
             return KeyOutcome::ConsumedCtrlLatch;
@@ -93,7 +97,7 @@ pub fn dispatch_key(
     }
 
     if mode == DispatchMode::ForceTerminal {
-        return send_to_terminal(session, fixture, ev, platform);
+        return send_to_terminal(session, pressed, fixture, ev, platform, key_action);
     }
 
     let m = ev.mods;
@@ -106,6 +110,7 @@ pub fn dispatch_key(
         if !m.ctrl {
             return KeyOutcome::Ignored;
         }
+        record_press(pressed, GhosttyKey::F6);
         session.send_key(KeyInput::press(GhosttyKey::F6));
         return KeyOutcome::ConsumedResetBlink;
     }
@@ -269,11 +274,44 @@ pub fn dispatch_key(
         return KeyOutcome::ConsumedResetBlink;
     }
 
-    send_to_terminal(session, fixture, ev, platform)
+    send_to_terminal(session, pressed, fixture, ev, platform, key_action)
 }
 
-fn send_to_terminal(session: &TabSession, fixture: Option<(&StreamHandle, &str)>, ev: &KeyEvent, platform: KeyPlatform) -> KeyOutcome {
-    let Some(ki) = map_key_event(ev, platform) else { return KeyOutcome::Ignored };
+fn record_press(pressed: &RefCell<Vec<GhosttyKey>>, key: GhosttyKey) {
+    let mut pressed = pressed.borrow_mut();
+    if !pressed.contains(&key) {
+        pressed.push(key);
+    }
+}
+
+/// Sends `KeyAction::Release` for a key whose press reached this terminal; a key the
+/// app intercepted (copy, tab close, focus move) has no press here, so no release leaks.
+/// Ghostty's encoder drops the release unless the program asked for event types.
+pub fn dispatch_key_up(
+    session: &TabSession,
+    pressed: &RefCell<Vec<GhosttyKey>>,
+    ev: &KeyEvent,
+    platform: KeyPlatform,
+) -> bool {
+    let Some(ki) = map_key_event(ev, platform, KeyAction::Release) else { return false };
+    let mut pressed = pressed.borrow_mut();
+    let Some(at) = pressed.iter().position(|k| *k == ki.key) else { return false };
+    pressed.remove(at);
+    drop(pressed);
+    session.send_key(ki);
+    true
+}
+
+fn send_to_terminal(
+    session: &TabSession,
+    pressed: &RefCell<Vec<GhosttyKey>>,
+    fixture: Option<(&StreamHandle, &str)>,
+    ev: &KeyEvent,
+    platform: KeyPlatform,
+    action: KeyAction,
+) -> KeyOutcome {
+    let Some(ki) = map_key_event(ev, platform, action) else { return KeyOutcome::Ignored };
+    record_press(pressed, ki.key);
     reset_view(session);
     session.send_key(ki);
     if let Some((st, dir)) = fixture {
@@ -409,7 +447,7 @@ pub fn dispatch_ime(tab: &mut TerminalTab, ime: &Ime, ctrl_latched: bool) -> Ime
                 if let Some(ch) = chars.next()
                     && chars.next().is_none()
                     && let Some(mods) = ctrl_latched_char_mods(ch, Mods::NONE)
-                    && let Some(ki) = map_key_event(&KeyEvent { key: Key::Text(text.clone()), mods }, KeyPlatform::current())
+                    && let Some(ki) = map_key_event(&KeyEvent { key: Key::Text(text.clone()), mods }, KeyPlatform::current(), KeyAction::Press)
                 {
                     session.send_key(ki);
                     return ImeOutcome::ConsumedCtrlLatch;
@@ -474,7 +512,7 @@ fn echo_fixture_key(st: &StreamHandle, ev: &KeyEvent, short_dir: &str) {
     }
 }
 
-fn map_key_event(ev: &KeyEvent, platform: KeyPlatform) -> Option<KeyInput> {
+fn map_key_event(ev: &KeyEvent, platform: KeyPlatform, action: KeyAction) -> Option<KeyInput> {
     let m = ev.mods;
     let ctrl = m.ctrl || (platform != KeyPlatform::Mac && m.cmd && !m.logo);
     let logo = logo_held_on(m, platform);
@@ -522,9 +560,11 @@ fn map_key_event(ev: &KeyEvent, platform: KeyPlatform) -> Option<KeyInput> {
         _ => return None,
     };
 
+    // A release carries no text: Kitty encodes it as the key code with event type 3.
+    let text = if action == KeyAction::Release { None } else { text };
     Some(KeyInput {
         key,
-        action: KeyAction::Press,
+        action,
         shift: m.shift,
         ctrl,
         alt: m.alt,

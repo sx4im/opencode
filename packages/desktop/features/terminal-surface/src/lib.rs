@@ -234,6 +234,9 @@ pub struct TerminalTab {
     pub(crate) fit: Cell<mount::Fit>,
     /// What the input method composes at the cursor, while it composes.
     pub preedit: Option<input::Preedit>,
+    /// Keys whose press reached the PTY and whose release has not: a key-up only
+    /// sends `KeyAction::Release` for these, so app shortcuts never leak one.
+    pub(crate) pressed_keys: std::cell::RefCell<Vec<terminal::GhosttyKey>>,
     /// The folder the shell started in (the server's `cwd`), for links before it reports one.
     pub cwd: String,
     /// The find bar's field, while it's open.

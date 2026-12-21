@@ -220,6 +220,7 @@ pub(crate) fn key_terminal_in(
         let rows = tab.session.snapshot().rows.max(1);
         input::dispatch_key(
             &tab.session,
+            &tab.pressed_keys,
             tab.backend.fixture_stream().map(|st| (st, ws.directory.as_str())),
             ev,
             input::DispatchCtx {
@@ -649,4 +650,26 @@ pub(crate) fn remove_exited_pty_in(host: &mut dyn TerminalSurfaceHost, wk: Optio
         }
     }
     removed
+}
+
+/// Key-up on the terminal viewport: release only reaches the tab that took the press,
+/// and only while it still has the keyboard.
+pub(crate) fn key_up_terminal_in(
+    host: &mut dyn TerminalSurfaceHost,
+    target: Option<(&str, &str)>,
+    ev: &KeyEvent,
+    tx: &mut Tx,
+) -> bool {
+    if tx.focused() != Some(grid::SCREEN_KEY) {
+        return false;
+    }
+    let Some((wk, id)) = target
+        .map(|(w, i)| (w.to_owned(), i.to_owned()))
+        .or_else(|| terminal_focus(host))
+    else {
+        return false;
+    };
+    let Some(ws) = host.terminal().workspaces.get(&wk) else { return false };
+    let Some(tab) = ws.tabs.iter().find(|t| t.id == id) else { return false };
+    input::dispatch_key_up(&tab.session, &tab.pressed_keys, ev, tx.key_platform())
 }
