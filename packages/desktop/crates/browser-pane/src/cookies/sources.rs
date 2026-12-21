@@ -51,6 +51,9 @@ struct Definition {
     name: &'static str,
     engine: BrowserEngineKind,
     root: PathBuf,
+    /// Extra profile roots for the same browser (Firefox on Linux: XDG and Flatpak trees
+    /// beside the legacy root). Empty for every other definition.
+    extra_roots: Vec<PathBuf>,
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     keychain: &'static [(&'static str, &'static str)],
     #[cfg_attr(any(windows, target_os = "macos"), allow(dead_code))]
@@ -87,7 +90,7 @@ fn join_rel(base: &Path, parts: &[&str]) -> PathBuf {
 }
 
 fn base_def(id: &'static str, name: &'static str, engine: BrowserEngineKind, root: PathBuf) -> Definition {
-    Definition { id, name, engine, root, keychain: &[], keyring: &[], kwallet: &[], layout: ChromiumLayout::Standard }
+    Definition { id, name, engine, root, extra_roots: Vec::new(), keychain: &[], keyring: &[], kwallet: &[], layout: ChromiumLayout::Standard }
 }
 
 fn push_firefox_defs(out: &mut Vec<Definition>, base: &Path, specs: &[(&'static str, &'static str, &[&str])]) {
@@ -246,6 +249,14 @@ fn definitions() -> Vec<Definition> {
         ("librewolf", "LibreWolf", &[".librewolf"]),
         ("floorp", "Floorp", &[".floorp"]),
     ]);
+    // Firefox 147+ creates profiles under the XDG config dir; older profiles stay in
+    // ~/.mozilla/firefox and the Flatpak keeps its own tree. One Firefox source, all roots.
+    if let Some(firefox) = out.iter_mut().find(|d| d.id == "firefox") {
+        firefox.extra_roots = vec![
+            join_rel(&config, &["mozilla", "firefox"]),
+            join_rel(&home, &[".var", "app", "org.mozilla.firefox", ".mozilla", "firefox"]),
+        ];
+    }
     out
 }
 
@@ -457,25 +468,43 @@ fn locate_profiles(def: &Definition) -> Vec<LocatedProfile> {
             }]
         }
         BrowserEngineKind::Firefox => {
-            let Ok(bytes) = read_regular_bounded(&def.root.join("profiles.ini"), MAX_PROFILES_INI_BYTES) else {
-                return Vec::new();
-            };
-            let Ok(ini) = String::from_utf8(bytes) else {
-                return Vec::new();
-            };
-            firefox_profiles(&def.root, &ini)
-                .into_iter()
-                .filter_map(|p| {
+            let mut profiles: Vec<LocatedProfile> = Vec::new();
+            let mut seen: Vec<PathBuf> = Vec::new();
+            for root in std::iter::once(&def.root).chain(&def.extra_roots) {
+                let Ok(bytes) = read_regular_bounded(&root.join("profiles.ini"), MAX_PROFILES_INI_BYTES) else {
+                    continue;
+                };
+                let Ok(ini) = String::from_utf8(bytes) else {
+                    continue;
+                };
+                for p in firefox_profiles(root, &ini) {
                     let db = p.directory.join("cookies.sqlite");
-                    db.is_file().then(|| LocatedProfile {
+                    if !db.is_file() {
+                        continue;
+                    }
+                    // The legacy root is often a symlink to the XDG root; list that profile once.
+                    let canonical = fs::canonicalize(&p.directory).unwrap_or_else(|_| p.directory.clone());
+                    if seen.contains(&canonical) {
+                        continue;
+                    }
+                    seen.push(canonical);
+                    // The same relative Path can exist under two roots; keep both reachable by id.
+                    let mut id = p.id.clone();
+                    let mut n = 1;
+                    while profiles.iter().any(|q| q.id == id) {
+                        id = format!("{} ({})", p.id, n);
+                        n += 1;
+                    }
+                    profiles.push(LocatedProfile {
                         used_ms: modified_ms(&db),
-                        id: p.id,
+                        id,
                         name: p.name,
                         directory: p.directory,
                         database: db,
-                    })
-                })
-                .collect()
+                    });
+                }
+            }
+            profiles
         }
         BrowserEngineKind::Chromium => match def.layout {
             ChromiumLayout::Flat => {
