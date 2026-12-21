@@ -246,10 +246,15 @@ pub(super) fn steer_reverted_host(host: &mut dyn AppearanceHost, session: &str, 
     host.background_mut().awaiting.remove(&(session.to_owned(), id.to_owned()));
 }
 
-/// ⌃B and the hint: moves the open session's blocking work, reporting a failure.
+/// ⌃B and the hint: moves the open session's blocking work, reporting a failure. Focus on
+/// the hint hands off to the timeline first: the move inerts and unmounts the hint, and
+/// focus left on it falls to nothing (#74664). Focus anywhere else (composer, a surviving
+/// row or tab) stays where it is.
 pub(super) fn move_to_background_host(host: &mut dyn AppearanceHost, tx: &mut Tx) -> bool {
     let Some(id) = host.active_session_route().map(str::to_owned) else { return false };
+    let on_hint = tx.focused() == Some("background-hint");
     if !move_blocking(host, &id, false) { return false; }
+    if on_hint { tx.focus("timeline", true); }
     tx.instant();
     true
 }
