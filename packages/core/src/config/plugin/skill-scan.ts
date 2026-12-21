@@ -29,6 +29,30 @@ export const scan = Effect.fn("SkillScan.scan")(function* (root: string) {
     const skill = children.find((child) => child.type === "File" && child.name === "SKILL.md")
     if (skill) {
       files.push(skill.path)
+      // A SKILL.md at the root of a configured skills directory turns the whole
+      // directory into one skill, so nested skills are never discovered. That
+      // stop is intended for a skill folder, but at the root it is almost
+      // always a misplaced file, so name the shadowed skills instead of
+      // dropping them silently.
+      if (item.depth === 0) {
+        const shadowed = (
+          yield* Effect.forEach(
+            children.filter((child) => child.type === "Directory"),
+            (child) =>
+              fs.readDirectoryEntries(child.path).pipe(
+                Effect.map((entries) =>
+                  entries.some((entry) => entry.name === "SKILL.md") ? path.join(child.path, "SKILL.md") : undefined,
+                ),
+                Effect.orElseSucceed(() => undefined),
+              ),
+          )
+        ).filter((file) => file !== undefined)
+        if (shadowed.length > 0)
+          yield* Effect.logWarning(
+            "nested skills are not loaded because the skills directory contains a root SKILL.md; move it into its own subdirectory",
+            { directory: item.directory, shadowed },
+          )
+      }
       continue
     }
     if (item.depth === 0)

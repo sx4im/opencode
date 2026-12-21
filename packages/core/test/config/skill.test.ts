@@ -1,7 +1,7 @@
 import fs from "fs/promises"
 import path from "path"
 import { describe, expect, test } from "bun:test"
-import { Deferred, Effect, Fiber, Layer, PubSub, Schema, Stream } from "effect"
+import { Deferred, Effect, Fiber, Layer, Logger, PubSub, Schema, Stream } from "effect"
 import { Config } from "@opencode/core/config"
 import { Directory, Document, type Entry, Event, Info } from "@opencode/schema/config"
 import { ConfigSkillPlugin } from "@opencode/core/config/plugin/skill"
@@ -171,6 +171,65 @@ metadata:
       SkillFile.parse(directory, "/repo/skills/broken.md", "---\ndescription: foo: bar\nmetadata: [\n---\n# broken"),
     ).toEqual({ _tag: "Skipped", reason: "markdown" })
   })
+})
+
+describe("SkillScan.scan", () => {
+  it.live("warns when a root SKILL.md shadows nested skills", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(tmp.path, "foo"), { recursive: true })
+            await fs.mkdir(path.join(tmp.path, "bar"), { recursive: true })
+            await fs.mkdir(path.join(tmp.path, "scripts"), { recursive: true })
+            await fs.writeFile(path.join(tmp.path, "SKILL.md"), "# root")
+            await write(tmp.path, "foo", "Foo")
+            await write(tmp.path, "bar", "Bar")
+          })
+          const warnings: unknown[] = []
+          const files = yield* SkillScan.scan(tmp.path).pipe(
+            Effect.provide(
+              Logger.layer([
+                Logger.make((entry) => {
+                  if (entry.logLevel === "Warn") warnings.push(entry.message)
+                }),
+              ]),
+            ),
+          )
+          expect(files).toEqual([path.join(tmp.path, "SKILL.md")])
+          expect(warnings).toHaveLength(1)
+          expect(JSON.stringify(warnings[0])).toContain("root SKILL.md")
+          expect(JSON.stringify(warnings[0])).toContain(path.join(tmp.path, "foo", "SKILL.md"))
+          expect(JSON.stringify(warnings[0])).toContain(path.join(tmp.path, "bar", "SKILL.md"))
+        }),
+      ),
+    ),
+  )
+
+  it.live("does not warn for nested skills without a root SKILL.md", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) =>
+        Effect.gen(function* () {
+          yield* Effect.promise(async () => {
+            await fs.mkdir(path.join(tmp.path, "foo"), { recursive: true })
+            await write(tmp.path, "foo", "Foo")
+          })
+          const warnings: unknown[] = []
+          const files = yield* SkillScan.scan(tmp.path).pipe(
+            Effect.provide(
+              Logger.layer([
+                Logger.make((entry) => {
+                  if (entry.logLevel === "Warn") warnings.push(entry.message)
+                }),
+              ]),
+            ),
+          )
+          expect(files).toEqual([path.join(tmp.path, "foo", "SKILL.md")])
+          expect(warnings).toEqual([])
+        }),
+      ),
+    ),
+  )
 })
 
 describe("ConfigSkillPlugin.Plugin", () => {
