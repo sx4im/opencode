@@ -58,7 +58,9 @@ menu.render = function (view, props, deps) {
             actions.push(button("clear", "clear", "danger"));
         }
         const children = [
-            ui.col({ key: "goal-objective", w: "full", maxH: 160, scrollY: true }, [
+            // Named regions, so the objective and reason are findable by screen reader
+            // instead of unnamed scroll panes.
+            ui.col({ key: "goal-objective", w: "full", maxH: 160, scrollY: true, role: "region", label: I18n.T("objective") }, [
                 ui.text(goal.objective, BODY, { selectable: true }),
             ]),
         ];
@@ -74,7 +76,7 @@ menu.render = function (view, props, deps) {
                     ui.text(I18n.T(look.status), STATUS, { key: "goal-status", color: look.color }),
                     // Bound the reason vertically like the objective so long reviewer verdicts
                     // never push the Dismiss / Clear action row out of the popover.
-                    ui.col({ key: "goal-reason-scroll", w: "full", maxH: 160, scrollY: true }, [
+                    ui.col({ key: "goal-reason-scroll", w: "full", maxH: 160, scrollY: true, role: "region", label: I18n.T("reason") }, [
                         ui.text(reason, BODY, { key: "goal-reason", selectable: true }),
                     ]),
                 ])

@@ -215,8 +215,13 @@ pub fn close_popover(app: &mut App, tx: &mut Tx) {
         crate::popover::motion::closing(&app.diag.knobs, tx);
     }
     // Focus inside it goes back where it came from (`Tx::return_focus`: a press elsewhere that
-    // focused something keeps it).
-    if let Overlay::Popover { back: Some(back), .. } = closed {
+    // focused something keeps it). A pill menu's trigger is its anchor, the pill itself.
+    let back = match closed {
+        Overlay::Popover { back, .. } => back,
+        Overlay::PillMenu { anchor, .. } => Some(anchor),
+        Overlay::Closed => None,
+    };
+    if let Some(back) = back {
         tx.return_focus(back, tx.focus_visible());
     }
 }

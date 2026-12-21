@@ -6,6 +6,8 @@
   "statusActive": "Active",
   "statusPaused": "Paused",
   "statusFinished": "Finished",
+  "objective": "Goal objective",
+  "reason": "Goal reason",
   "pause": "Pause",
   "resume": "Resume",
   "clear": "Clear",

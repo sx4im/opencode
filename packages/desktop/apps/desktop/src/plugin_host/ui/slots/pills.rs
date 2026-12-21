@@ -531,6 +531,9 @@ pub fn pill_views(app: &App, p: &Pal, session: &str) -> Vec<El> {
                         pill = pill.pl(8.0).gap(6.0).child(el().size(16.0, 16.0).center().child(glyph));
                     }
                     let sid = session.to_owned();
+                    // The popover card `overlays::popover_view_impl` keys for this pill; opening
+                    // the menu moves focus onto it, as `OpenPopover` does for plugin popovers.
+                    let popover = if sid.is_empty() { format!("plugin-pill-popover-{key}") } else { format!("plugin-pill-popover-{sid}-{key}") };
                     pill.child(text(label).font(crate::view::UI).color(p.text).truncate().max_w(260.0).shrink().min_w(0.0))
                         .on_press(move |s: &mut App, tx: &mut Tx| {
                             tx.instant();
@@ -546,6 +549,11 @@ pub fn pill_views(app: &App, p: &Pal, session: &str) -> Vec<El> {
                                 ) {
                                     return requests::close_popover(s, tx);
                                 }
+                                // Focus the popover, not the pill: keyboard and screen-reader users
+                                // land on the dialog (its name, then Tab to its controls) instead
+                                // of Tabbing past it and closing it. `close_popover` returns
+                                // focus to the pill (`anchor`).
+                                tx.focus(popover.clone(), tx.focus_visible());
                                 s.plugins.overlay = Overlay::PillMenu { plugin: plugin.clone(), id: id.clone(), anchor: anchor.clone(), scope: sid.clone(), data: props };
                                 crate::popover::motion::opening(&s.diag.knobs, tx);
                             } else if let Some(run) = &run {
