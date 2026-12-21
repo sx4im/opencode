@@ -224,6 +224,18 @@ describe("pty create defaults", () => {
       expect(info.title).toBe("configured")
     }),
   )
+
+  configuredTest("puts the login flag before custom args", () =>
+    Effect.gen(function* () {
+      if (!configuredShell) return
+      const pty = yield* Pty.Service
+      const info = yield* Effect.acquireRelease(
+        pty.create({ command: configuredShell, args: ["-c", "exit 0"], cwd: "/tmp" }),
+        (created) => pty.remove(created.id).pipe(Effect.ignore),
+      )
+      expect(info.args).toEqual(["-l", "-c", "exit 0"])
+    }),
+  )
 })
 
 const sandboxIt = testEffect(
