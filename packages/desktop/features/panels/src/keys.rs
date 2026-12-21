@@ -172,7 +172,12 @@ pub fn poll_panels_deferred(
             // the session's folder: while the server hasn't listed the routed session (a
             // subagent's page at launch) its list is empty, and a tab it doesn't name isn't a
             // closed one. The check runs again when the session is listed (`tabs_check_stamp`).
+            // Likewise, the strip is the root session's while `list` is asked for the routed
+            // session: a session-scoped transient tab (a `/btw` answer) kept under the root
+            // isn't named while a subagent is routed, so only prune once the root is routed
+            // again and its own list still doesn't name the tab.
             let has_transient_tab = !routed_unlisted(host)
+                && host.active_session_id() == Some(sid.as_str())
                 && host.side().sessions.get(&sid).is_some_and(|st| {
                     any_tab_key(&st.tab_state, |k| {
                         is_transient_key(k, &panels) && host.side_tab_on_active_server(k)
