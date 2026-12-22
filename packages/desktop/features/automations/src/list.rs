@@ -233,7 +233,7 @@ fn list_row(p: &Pal, entry: &Entry, running: bool, selected: bool, ops: &dyn Lis
     let dot = row_dot(info);
     let icon_color = if selected { p.icon } else { p.icon_muted };
     let ring = if selected { p.layer3 } else { p.bg_base };
-    let mut glyph_box = row().size(16.0, 16.0).center().child(if running {
+    let mut glyph_box = row().size(16.0, 16.0).center().a11y_hidden().child(if running {
         rune_kit::Loader::new().size(14.0).build(&opencode_ui::palette::kit(p))
     } else {
         icon(action_icon(&info.action), 16.0).color(icon_color).group_color(p.icon)
@@ -253,7 +253,11 @@ fn list_row(p: &Pal, entry: &Entry, running: bool, selected: bool, ops: &dyn Lis
     }
     let name_ink = if selected { p.text } else { p.muted };
     let sub_ink = if selected { p.muted } else { p.faint };
+    // The row button below carries the full name, trigger and state as its
+    // label; the visual children would otherwise repeat them as nested
+    // stops, with the name ellipsized at panel width.
     let lines = col()
+        .a11y_hidden()
         .grow(1.0)
         .shrink()
         .min_w(0.0)
@@ -261,14 +265,18 @@ fn list_row(p: &Pal, entry: &Entry, running: bool, selected: bool, ops: &dyn Lis
         .child(text(&entry.name).font(ROW_TITLE).color(name_ink).group_color(p.text).w_full().truncate().dir(Direction::Auto))
         .child(text(&entry.trigger).font(ROW_SUB).color(sub_ink).w_full().truncate().dir(Direction::Auto));
 
-    let label = if running {
-        [info.name.as_str(), ", ", t!("automations.status.running")].concat()
-    } else {
-        match dot {
-            Some((_, note)) => [info.name.as_str(), ", ", note].concat(),
-            None => info.name.clone(),
-        }
-    };
+    let mut label = info.name.clone();
+    if !entry.trigger.is_empty() {
+        label.push_str(", ");
+        label.push_str(&entry.trigger);
+    }
+    if running {
+        label.push_str(", ");
+        label.push_str(t!("automations.status.running"));
+    } else if let Some((_, note)) = dot {
+        label.push_str(", ");
+        label.push_str(note);
+    }
     // Omit `.key(...)`: `rune::memo` assigns the memo id (`entry.row_key` on one server, or
     // `auto-row-{entry.key}` across multiple servers) as the root element's key.
     let item = row()
