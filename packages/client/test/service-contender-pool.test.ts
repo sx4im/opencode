@@ -28,7 +28,7 @@ test("remembers the first startup failure and reports it once no attempt is left
 
   expect(pool.reap()).toBeUndefined()
   expect(pool.failure()?.message).toContain("first failure")
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(undefined)).toBe(false)
 
   survivor.child.kill("SIGKILL")
   await finished(survivor)
@@ -91,18 +91,26 @@ test("evicting a replaced owner forgets its failure and restarts the spawn clock
 
   expect(pool.failure()).toBeUndefined()
   expect(pool.reap()).toBeUndefined()
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(undefined)).toBe(true)
   expect(owner.child.exitCode).toBeNull()
 })
 
 test("an unanswered registration gets one spawn delay before an attempt competes", () => {
   const timing = { ...defaultEnsureTiming, spawnDelay: 60_000 }
-  expect(contenderPool(timing).shouldRecruit(false)).toBe(true)
+  expect(contenderPool(timing).shouldRecruit(undefined)).toBe(true)
 
   const registered = contenderPool(timing)
-  expect(registered.shouldRecruit(true)).toBe(false)
+  expect(registered.shouldRecruit(process.pid)).toBe(false)
   registered.recruitNow()
-  expect(registered.shouldRecruit(true)).toBe(true)
+  expect(registered.shouldRecruit(process.pid)).toBe(true)
+})
+
+test("a registration naming a dead process gets no spawn delay", async () => {
+  const timing = { ...defaultEnsureTiming, spawnDelay: 60_000 }
+  const exited = clean()
+  await finished(exited)
+
+  expect(contenderPool(timing).shouldRecruit(exited.child.pid)).toBe(true)
 })
 
 test("keeps at most two attempts alive", async () => {
@@ -110,11 +118,11 @@ test("keeps at most two attempts alive", async () => {
   const exiting = clean()
   pool.add(running())
   pool.add(exiting)
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(undefined)).toBe(false)
 
   await finished(exiting)
   expect(pool.reap()).toBeUndefined()
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(undefined)).toBe(true)
 })
 
 test("clean exits back off up to the maximum spawn delay", async () => {
@@ -127,10 +135,10 @@ test("clean exits back off up to the maximum spawn delay", async () => {
 
   // The base delay (200 ms) has passed, but the backed-off delay (300 ms) has not.
   setSystemTime(start + 299)
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(undefined)).toBe(false)
   // Doubling would give 400 ms; the cap allows an attempt at 300 ms.
   setSystemTime(start + 300)
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(undefined)).toBe(true)
 })
 
 test("an answering service resets the backoff to the base spawn delay", async () => {
@@ -144,9 +152,9 @@ test("an answering service resets the backoff to the base spawn delay", async ()
   pool.serviceAnswered()
   // Backed off, the next attempt would wait 400 ms; after the reset it waits the base 200 ms.
   setSystemTime(start + 199)
-  expect(pool.shouldRecruit(false)).toBe(false)
+  expect(pool.shouldRecruit(undefined)).toBe(false)
   setSystemTime(start + 200)
-  expect(pool.shouldRecruit(false)).toBe(true)
+  expect(pool.shouldRecruit(undefined)).toBe(true)
 })
 
 function spawn(code: string) {
