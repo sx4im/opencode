@@ -58,7 +58,10 @@ fn models<S: PickerHost>(s: &S, p: &Pal) -> El {
         .child(field);
     let searching = !s.pickers().search.text.trim().is_empty();
     let selected = s.picker_current(Kind::Model);
-    let items: Vec<Item> = s.picker_items().into_iter().filter(|i| i.group != FAVORITES && i.group != RECENT).collect();
+    // Favorites and Recent lead the list, as in the dialog: `model_items` moves their models
+    // out of their provider groups, so leaving the sections out here hid those models entirely
+    // until a search found them.
+    let items: Vec<Item> = s.picker_items();
     let mut groups = col().key("picker-drawer-groups").w_full().gap(12.0).pt(4.0).pb(16.0);
     let mut at = 0;
     while at < items.len() {
@@ -134,6 +137,7 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
     let fold = first.group.clone();
     let open = searching || !s.pickers().collapsed_providers.contains(&fold);
     let mark_id = if first.group == FREE { "opencode" } else { first.group.as_str() };
+    let mark = if first.group == FAVORITES || first.group == RECENT { None } else { s.provider_mark(p, mark_id) };
     let name = if first.group == FREE {
         opencode_i18n::t!("provider.connect.opencode.freeName").to_owned()
     } else if first.heading.is_empty() {
@@ -159,7 +163,7 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
         .center_y()
         .radius(6.0)
         .child(row().size(20.0, 20.0).center().child(chevron))
-        .child(row().gap(8.0).center_y().children(s.provider_mark(p, mark_id)).child(text(name).font(GROUP).color(p.text)));
+        .child(row().gap(8.0).center_y().children(mark).child(text(name).font(GROUP).color(p.text)));
     if let Some(label) = button_label {
         header = s.wire_toggle(
             header
@@ -178,7 +182,7 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
             col().key("card").w_full().radius(8.0).fill(p.layer1).box_shadow(Pal::ring_in(p.border_muted)),
             |card, (i, item)| {
                 let pick = item.key.clone();
-                let starred = s.pickers().prefs.is_favorite(&item.key);
+                let starred = item.group != FAVORITES && s.pickers().prefs.is_favorite(&item.key);
                 let corners = [if i == 0 { 8.0 } else { 0.0 }, if i == 0 { 8.0 } else { 0.0 }, if i + 1 == n { 8.0 } else { 0.0 }, if i + 1 == n { 8.0 } else { 0.0 }];
                 let opt = s.wire_pick(
                     with_prefixed_key("option-", item.key.as_str(), |k| row().key(k))
@@ -196,7 +200,8 @@ fn provider_inner(s: &dyn provider_ops::ProviderOps, p: &Pal, items: &[Item], se
                 let mut opt = opt
                     .child(row().key("name").grow(1.0).shrink().min_w(0.0).gap(6.0).center_y()
                         .child(text(item.label.clone()).font(ROW).color(p.text).truncate().shrink().min_w(0.0))
-                        // The drawer leaves Favorites out, so every favorite shows its star here.
+                        // In Favorites and Recent the note names the model's provider, as in the dialog.
+                        .children((!item.note.is_empty()).then(|| text(item.note.clone()).font(ROW).color(p.muted).truncate().shrink().min_w(0.0)))
                         .children(starred.then(|| super::dialog::favorite_star(p))))
                     .children((item.key == selected).then(|| icon(&ic::CHECK, 14.0).color(p.icon)));
                 if starred {
