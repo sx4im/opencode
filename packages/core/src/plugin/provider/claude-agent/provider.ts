@@ -105,8 +105,10 @@ export const register = Effect.fn("ClaudeProvider.register")(function* (
     Effect.forkScoped,
   )
 
-  // Without a saved list there is no model to pick, so the first message that would fill it can never be sent.
-  if (current.catalog.models.length === 0 && (yield* ctx.integration.connection.active(ID))) {
+  // Refresh even with a saved list. It serves until this lands, and a failed check leaves it in place,
+  // so a Claude Code upgrade's moved aliases and new models do not wait for a reconnect or a chat.
+  // Without a saved list there is also no model to pick, so the first message could never fill it.
+  if (yield* ctx.integration.connection.active(ID)) {
     yield* status.refresh().pipe(Effect.forkScoped)
   }
 })
