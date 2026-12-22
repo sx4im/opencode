@@ -137,6 +137,8 @@ describe("provider error classification", () => {
       "Too much media: 0 document pages + 102 images > 100",
       "too many images and documents: 104 + 1 > 100",
       "too much media",
+      "This request has more images than the limit of 12. Send fewer images and try again.",
+      "Upstream request failed: [media_count_exceeded] Send fewer images and try again.",
     ]
     for (const message of mediaFailures) {
       expect(classifyProviderFailure({ message, status: 400 })).toMatchObject({
